@@ -9,11 +9,10 @@
 // Outils LWC : classe de base, propriété publique recordId et récupération réactive des données.
 import { LightningElement, api, wire } from 'lwc';
 // Permet d'ouvrir la fiche d'un enregistrement dans la navigation Lightning.
-import { CurrentPageReference, NavigationMixin } from 'lightning/navigation';
+import { NavigationMixin } from 'lightning/navigation';
 // API Lightning Data Service : deleteRecord supprime une ligne et getRecord observe l'Opportunity.
 import { deleteRecord, getFieldValue, getRecord } from 'lightning/uiRecordApi';
 import OPPORTUNITY_IS_WON_FIELD from '@salesforce/schema/Opportunity.IsWon';
-import OPPORTUNITY_LAST_MODIFIED_DATE_FIELD from '@salesforce/schema/Opportunity.LastModifiedDate';
 // Permet de relire les données mises en cache par un wire Apex.
 import { refreshApex } from '@salesforce/apex';
 // Affiche les notifications toast de succès ou d'erreur.
@@ -53,10 +52,6 @@ export default class OpportunityProductsList extends NavigationMixin(LightningEl
     errorMessage = null; // Message de la dernière erreur de chargement, ou null en l'absence d'erreur.
     refreshHandlerId; // Identifiant de l'abonnement RefreshView, nécessaire pour le retirer à la déconnexion.
     isOpportunityWon = null;
-    opportunityLastModifiedDate;
-    currentPageReference;
-    isOnOpportunityPage = false;
-    pageEntryRefreshPending = false;
 
     // Regroupe les libellés Salesforce utilisés par le template HTML.
     labels = {
@@ -139,65 +134,17 @@ export default class OpportunityProductsList extends NavigationMixin(LightningEl
     // Suit les mises à jour de l'Opportunity signalées par Lightning Data Service, notamment après l'usage de la modale Products.
     @wire(getRecord, {
         recordId: '$recordId',
-        fields: [OPPORTUNITY_LAST_MODIFIED_DATE_FIELD, OPPORTUNITY_IS_WON_FIELD]
+        fields: ['Opportunity.LastModifiedDate', OPPORTUNITY_IS_WON_FIELD]
     })
     wiredOpportunityRecord({ data }) {
         if (data) {
             this.isOpportunityWon = getFieldValue(data, OPPORTUNITY_IS_WON_FIELD);
-
-            const lastModifiedDate = getFieldValue(data, OPPORTUNITY_LAST_MODIFIED_DATE_FIELD);
-            if (
-                this.opportunityLastModifiedDate &&
-                this.opportunityLastModifiedDate !== lastModifiedDate &&
-                this.wiredResult
-            ) {
-                refreshApex(this.wiredResult);
-            }
-            this.opportunityLastModifiedDate = lastModifiedDate;
-        }
-    }
-
-    // Suit les changements de page et prépare le rafraîchissement à l'entrée sur cette opportunité.
-    @wire(CurrentPageReference)
-    wiredCurrentPageReference(pageReference) {
-        this.currentPageReference = pageReference;
-        this.updatePageEntryState();
-    }
-
-    updatePageEntryState() {
-        if (!this.currentPageReference || !this.recordId) {
-            return;
         }
 
-        const isOpportunityPage =
-            this.currentPageReference.type === 'standard__recordPage' &&
-            this.currentPageReference.attributes &&
-            this.currentPageReference.attributes.recordId === this.recordId;
-
-        if (!isOpportunityPage) {
-            this.isOnOpportunityPage = false;
-            this.pageEntryRefreshPending = false;
-            return;
+        // Quand l'Opportunity change, relit les lignes du wire Apex si son résultat est déjà disponible.
+        if (data && this.wiredResult) {
+            refreshApex(this.wiredResult);
         }
-
-        if (!this.isOnOpportunityPage) {
-            this.isOnOpportunityPage = true;
-            this.pageEntryRefreshPending = true;
-        }
-
-        this.refreshOnPageEntry();
-    }
-
-    refreshOnPageEntry() {
-        if (!this.pageEntryRefreshPending || !this.wiredResult) {
-            return;
-        }
-
-        this.pageEntryRefreshPending = false;
-        this.refreshHandler().catch((error) => {
-            this.errorMessage = this.extractErrorMessage(error);
-            this.showToast('Erreur de rafraîchissement', this.errorMessage, 'error');
-        });
     }
 
     // Récupère les lignes de produits de l'opportunité courante via le contrôleur Apex.
@@ -235,8 +182,6 @@ export default class OpportunityProductsList extends NavigationMixin(LightningEl
             this.errorMessage = this.extractErrorMessage(error);
             this.showToast('Erreur de chargement', this.errorMessage, 'error');
         }
-
-        this.updatePageEntryState();
     }
 
     /* -------------------------------------------------------------------------
