@@ -11,7 +11,9 @@ import { LightningElement, api, wire } from 'lwc';
 // Permet d'ouvrir la fiche d'un enregistrement dans la navigation Lightning.
 import { NavigationMixin } from 'lightning/navigation';
 // API Lightning Data Service : deleteRecord supprime une ligne et getRecord observe l'Opportunity.
-import { deleteRecord, getRecord } from 'lightning/uiRecordApi';
+import { deleteRecord, getFieldValue, getRecord } from 'lightning/uiRecordApi';
+// Champ standard indiquant si l'opportunité est gagnée, utilisé pour conditionner l'alerte de stock.
+import OPPORTUNITY_IS_WON_FIELD from '@salesforce/schema/Opportunity.IsWon';
 // Permet de relire les données mises en cache par un wire Apex.
 import { refreshApex } from '@salesforce/apex';
 // Affiche les notifications toast de succès ou d'erreur.
@@ -50,6 +52,7 @@ export default class OpportunityProductsList extends NavigationMixin(LightningEl
     isLoading = true; // Indique si le composant charge ou actualise ses données; contrôle l'affichage du spinner.
     errorMessage = null; // Message de la dernière erreur de chargement, ou null en l'absence d'erreur.
     refreshHandlerId; // Identifiant de l'abonnement RefreshView, nécessaire pour le retirer à la déconnexion.
+    isOpportunityWon = null; // Vaut null tant que le wire n'a pas encore chargé le statut de l'opportunité.
 
     // Regroupe les libellés Salesforce utilisés par le template HTML.
     labels = {
@@ -119,16 +122,27 @@ export default class OpportunityProductsList extends NavigationMixin(LightningEl
 
     // Vrai lorsqu'au moins une ligne de produit signale un stock insuffisant.
     get hasStockIssue() {
-        return this.lineItems.some((item) => item.IsStockInsufficient__c === true);
+        return (
+            this.isOpportunityWon === false &&
+            this.lineItems.some((item) => item.IsStockInsufficient__c === true)
+        );
     }
 
     /* -------------------------------------------------------------------------
      * 4. RÉCUPÉRATION DES DONNÉES ET GESTION DES ÉTATS
      * ---------------------------------------------------------------------- */
 
-    // Suit les mises à jour de l'Opportunity signalées par Lightning Data Service, notamment après l'usage de la modale Products.
-    @wire(getRecord, { recordId: '$recordId', fields: ['Opportunity.LastModifiedDate'] })
+    // Suit les mises à jour de l'Opportunity et récupère son statut gagné pour conditionner l'alerte de stock.
+    @wire(getRecord, {
+        recordId: '$recordId',
+        fields: ['Opportunity.LastModifiedDate', OPPORTUNITY_IS_WON_FIELD]
+    })
     wiredOpportunityRecord({ data }) {
+        if (data) {
+            // Une opportunité gagnée ne doit pas signaler de rupture sur le stock restant après la vente.
+            this.isOpportunityWon = getFieldValue(data, OPPORTUNITY_IS_WON_FIELD);
+        }
+
         // Quand l'Opportunity change, relit les lignes du wire Apex si son résultat est déjà disponible.
         if (data && this.wiredResult) {
             refreshApex(this.wiredResult);
