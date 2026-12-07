@@ -53,8 +53,10 @@ export default class OpportunityProductsList extends NavigationMixin(LightningEl
     errorMessage = null; // Message de la dernière erreur de chargement, ou null en l'absence d'erreur.
     refreshHandlerId; // Identifiant de l'abonnement RefreshView, nécessaire pour le retirer à la déconnexion.
     isOpportunityWon = null;
-    pageReferenceInitialized = false;
+    opportunityLastModifiedDate;
+    currentPageReference;
     isOnOpportunityPage = false;
+    pageEntryRefreshPending = false;
 
     // Regroupe les libellés Salesforce utilisés par le template HTML.
     labels = {
@@ -142,40 +144,60 @@ export default class OpportunityProductsList extends NavigationMixin(LightningEl
     wiredOpportunityRecord({ data }) {
         if (data) {
             this.isOpportunityWon = getFieldValue(data, OPPORTUNITY_IS_WON_FIELD);
-        }
 
-        // Quand l'Opportunity change, relit les lignes du wire Apex si son résultat est déjà disponible.
-        if (data && this.wiredResult) {
-            refreshApex(this.wiredResult);
+            const lastModifiedDate = getFieldValue(data, OPPORTUNITY_LAST_MODIFIED_DATE_FIELD);
+            if (
+                this.opportunityLastModifiedDate &&
+                this.opportunityLastModifiedDate !== lastModifiedDate &&
+                this.wiredResult
+            ) {
+                refreshApex(this.wiredResult);
+            }
+            this.opportunityLastModifiedDate = lastModifiedDate;
         }
     }
 
-    // Suit les changements de page et actualise les lignes au retour sur cette opportunité.
+    // Suit les changements de page et prépare le rafraîchissement à l'entrée sur cette opportunité.
     @wire(CurrentPageReference)
     wiredCurrentPageReference(pageReference) {
-        if (!pageReference || !this.recordId) {
+        this.currentPageReference = pageReference;
+        this.updatePageEntryState();
+    }
+
+    updatePageEntryState() {
+        if (!this.currentPageReference || !this.recordId) {
             return;
         }
 
         const isOpportunityPage =
-            pageReference.type === 'standard__recordPage' &&
-            pageReference.attributes &&
-            pageReference.attributes.recordId === this.recordId;
+            this.currentPageReference.type === 'standard__recordPage' &&
+            this.currentPageReference.attributes &&
+            this.currentPageReference.attributes.recordId === this.recordId;
 
-        if (
-            this.pageReferenceInitialized &&
-            !this.isOnOpportunityPage &&
-            isOpportunityPage &&
-            this.wiredResult
-        ) {
-            this.refreshHandler().catch((error) => {
-                this.errorMessage = this.extractErrorMessage(error);
-                this.showToast('Erreur de rafraîchissement', this.errorMessage, 'error');
-            });
+        if (!isOpportunityPage) {
+            this.isOnOpportunityPage = false;
+            this.pageEntryRefreshPending = false;
+            return;
         }
 
-        this.isOnOpportunityPage = isOpportunityPage;
-        this.pageReferenceInitialized = true;
+        if (!this.isOnOpportunityPage) {
+            this.isOnOpportunityPage = true;
+            this.pageEntryRefreshPending = true;
+        }
+
+        this.refreshOnPageEntry();
+    }
+
+    refreshOnPageEntry() {
+        if (!this.pageEntryRefreshPending || !this.wiredResult) {
+            return;
+        }
+
+        this.pageEntryRefreshPending = false;
+        this.refreshHandler().catch((error) => {
+            this.errorMessage = this.extractErrorMessage(error);
+            this.showToast('Erreur de rafraîchissement', this.errorMessage, 'error');
+        });
     }
 
     // Récupère les lignes de produits de l'opportunité courante via le contrôleur Apex.
@@ -213,6 +235,8 @@ export default class OpportunityProductsList extends NavigationMixin(LightningEl
             this.errorMessage = this.extractErrorMessage(error);
             this.showToast('Erreur de chargement', this.errorMessage, 'error');
         }
+
+        this.updatePageEntryState();
     }
 
     /* -------------------------------------------------------------------------
